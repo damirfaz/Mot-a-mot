@@ -65,12 +65,12 @@ class MainActivity : ComponentActivity() {
         var open by remember { mutableStateOf(false) }
         val done = remember { getSharedPreferences("done", MODE_PRIVATE) }
         var read by remember { mutableStateOf(done.all.keys.toSet()) }
-        LaunchedEffect(story) { full = ""; word = "" }
         LaunchedEffect(slow) { tts?.setSpeechRate(if (slow) 0.6f else 1f) }
         var showWords by remember { mutableStateOf(false) }
         var word by remember { mutableStateOf("") }
         var result by remember { mutableStateOf("") }
         var saved by remember { mutableStateOf(prefs.all.mapValues { it.value.toString() }) }
+        LaunchedEffect(story) { full = ""; word = "" }
         BackHandler(story != null || showWords || cards.isNotEmpty()) { story = null; showWords = false; word = ""; cards = listOf() }
 
         Column(
