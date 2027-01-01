@@ -18,15 +18,6 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
 
-data class Story(val lang: String, val title: String, val text: String)
-
-val stories = listOf(
-    Story("fr", "Le matin", "Marie se lève tôt. Elle ouvre la fenêtre et regarde le jardin. Le chat dort encore. Marie prépare un café et mange une tartine."),
-    Story("fr", "Au marché", "Le samedi, Paul va au marché. Il achète des pommes, du pain et du fromage. La vendeuse est très gentille. Il rentre à pied."),
-    Story("ru", "Утро", "Анна встаёт рано. Она открывает окно и смотрит в сад. Кот ещё спит. Анна варит кофе и ест бутерброд."),
-    Story("ru", "На рынке", "В субботу Павел идёт на рынок. Он покупает яблоки, хлеб и сыр. Продавщица очень добрая. Домой он идёт пешком.")
-)
-
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     private fun translator(from: String, to: String) = Translation.getClient(
@@ -66,38 +57,65 @@ class MainActivity : ComponentActivity() {
     fun App() {
         val prefs = remember { getSharedPreferences("words", MODE_PRIVATE) }
         var lang by remember { mutableStateOf("fr") }
+        var level by remember { mutableStateOf("A1") }
         var story by remember { mutableStateOf<Story?>(null) }
+        var full by remember { mutableStateOf("") }
+        var slow by remember { mutableStateOf(false) }
+        var cards by remember { mutableStateOf(listOf<String>()) }
+        var open by remember { mutableStateOf(false) }
+        val done = remember { getSharedPreferences("done", MODE_PRIVATE) }
+        var read by remember { mutableStateOf(done.all.keys.toSet()) }
+        LaunchedEffect(story) { full = ""; word = "" }
+        LaunchedEffect(slow) { tts?.setSpeechRate(if (slow) 0.6f else 1f) }
         var showWords by remember { mutableStateOf(false) }
         var word by remember { mutableStateOf("") }
         var result by remember { mutableStateOf("") }
         var saved by remember { mutableStateOf(prefs.all.mapValues { it.value.toString() }) }
-        BackHandler(story != null || showWords) { story = null; showWords = false; word = "" }
+        BackHandler(story != null || showWords || cards.isNotEmpty()) { story = null; showWords = false; word = ""; cards = listOf() }
 
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val current = story
-            if (showWords) {
+            if (cards.isNotEmpty()) {
+                val key = cards.first()
+                Text("Осталось: ${cards.size}")
+                Text(key.substringAfter(':'), fontSize = 32.sp)
+                Button({ speak(key.substringAfter(':'), key.substringBefore(':')) }) { Text("Слушать") }
+                if (open) {
+                    Text(saved[key] ?: "", fontSize = 26.sp)
+                    Button({ cards = cards.drop(1); open = false }) { Text("Помню") }
+                    OutlinedButton({ cards = cards.drop(1) + key; open = false }) { Text("Повторить ещё") }
+                } else Button({ open = true }) { Text("Показать перевод") }
+            } else if (showWords) {
                 Text("Мои слова: ${saved.size}", fontSize = 24.sp)
                 if (saved.isEmpty()) Text("Откройте текст, нажмите на слово и сохраните его.")
+                Button({ cards = saved.keys.shuffled(); open = false }, enabled = saved.isNotEmpty()) { Text("Повторить карточки") }
                 saved.toSortedMap().forEach { (key, value) ->
                     Text("${key.substringAfter(':')} = $value", Modifier.clickable {
                         speak(key.substringAfter(':'), key.substringBefore(':'))
                     }, fontSize = 18.sp)
+                    TextButton({ prefs.edit().remove(key).apply(); saved = saved - key }) { Text("Удалить") }
                 }
             } else if (current == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(lang == "fr", { lang = "fr" }, { Text("Учу французский") })
                     FilterChip(lang == "ru", { lang = "ru" }, { Text("Учу русский") })
                 }
-                stories.filter { it.lang == lang }.forEach {
-                    Text(it.title, Modifier.fillMaxWidth().clickable { story = it }.padding(vertical = 8.dp), fontSize = 22.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("A1", "A2", "B1").forEach { l ->
+                        FilterChip(level == l, { level = l }, { Text(l) })
+                    }
+                }
+                stories.filter { it.lang == lang && it.level == level }.forEach {
+                    Text(if (it.lang + it.title in read) "✓ " + it.title else it.title, Modifier.fillMaxWidth().clickable { story = it }.padding(vertical = 8.dp), fontSize = 22.sp)
                 }
                 Button({ showWords = true }) { Text("Мои слова") }
             } else {
                 Text(current.title, fontSize = 26.sp)
                 Button({ speak(current.text, current.lang) }) { Text("Слушать") }
+                FilterChip(slow, { slow = !slow }, { Text("Медленно") })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     current.text.split(" ").forEach { raw ->
                         Text(raw, Modifier.clickable {
@@ -110,6 +128,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }.padding(vertical = 6.dp), fontSize = 20.sp)
                     }
+                }
+                OutlinedButton({
+                    full = "Перевожу…"
+                    translate(current.text, current.lang) { if (story == current) full = it ?: "Не получилось. Проверьте интернет." }
+                }) { Text("Перевести весь текст") }
+                if (full.isNotEmpty()) Text(full, fontSize = 18.sp)
+                val id = current.lang + current.title
+                Button({ done.edit().putBoolean(id, true).apply(); read = read + id }, enabled = id !in read) {
+                    Text(if (id in read) "Прочитано" else "Отметить прочитанным")
                 }
                 if (word.isNotEmpty()) {
                     HorizontalDivider()
